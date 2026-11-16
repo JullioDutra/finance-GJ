@@ -183,7 +183,13 @@ export async function POST(req: Request) {
       const somenteGrupo = !!banco.config.whatsappSomenteGrupo;
       const ehGrupoFinancas = !!recebida.grupo && !!banco.config.grupoWhatsapp && recebida.responderPara === banco.config.grupoWhatsapp;
 
-      // "ativar grupo": registra o grupo atual como grupo de finanças (só um de vocês pode fazer isso)
+      // "ativar grupo": registra o grupo atual como grupo de finanças (só um de vocês pode fazer isso).
+      // Com um grupo já vinculado, o comando em OUTRO grupo é ignorado em silêncio: para trocar,
+      // desvincule antes em Ajustes (evita mudar de grupo sem querer).
+      const outroGrupoVinculado = !!banco.config.grupoWhatsapp && banco.config.grupoWhatsapp !== recebida.responderPara;
+      if (recebida.grupo && ehAtivarGrupo(recebida.texto) && outroGrupoVinculado) {
+        return decidir({ ok: true, ignorado: "já existe um grupo de finanças vinculado" }, "ignorado (ativar grupo em outro grupo; desvincule em Ajustes para trocar)");
+      }
       if (recebida.grupo && ehAtivarGrupo(recebida.texto) && (conhecida || recebida.propria)) {
         await aplicarNoServidor([{ tipo: "upsert", colecao: "config", id: "config", dados: { ...banco.config, grupoWhatsapp: recebida.responderPara } }]);
         await responderEvolution(recebida, MSG_GRUPO_ATIVADO, [BT.resumo, BT.contas, BT.ajuda], usarBotoes, banco.config.nomeRobo);
