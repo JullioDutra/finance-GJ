@@ -8,7 +8,9 @@ import type { Op } from "@/lib/ops";
 import type { Banco, Categoria, Configuracoes, PessoaId, TipoLancamento } from "@/lib/types";
 import { COLECOES } from "@/lib/types";
 import {
+  Activity,
   Check,
+  CircleAlert,
   Cloud,
   Database,
   Download,
@@ -347,6 +349,153 @@ function Remetentes() {
   );
 }
 
+interface Diagnostico {
+  grupo: { id: string; nome: string | null } | null;
+  somenteGrupo: boolean;
+  telefones: { p1: boolean; p2: boolean };
+  evolution: { servidor: string; instancia: string; estado: string | null } | null;
+  eventos: { quando: string; onde: string; grupo?: string; grupoNome: string | null; quem: string; comando: string; decisao: string }[];
+  agendados: { bomDia: string | null; evangelho: string | null; estudo: string | null };
+  painel: boolean;
+}
+
+const quandoBR = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "nunca";
+
+/** Verificação do WhatsApp: qual grupo está vinculado, se a Evolution está conectada e o que o robô fez com as últimas mensagens. */
+function VerificacaoWhatsApp() {
+  const { banco, modo, aplicar } = useDados();
+  const [d, setD] = useState<Diagnostico | null>(null);
+  const [carregando, setCarregando] = useState(false);
+  const [aviso, setAviso] = useState("");
+  const nomes: Record<string, string> = { p1: banco.config.nomeP1, p2: banco.config.nomeP2, robô: "número do robô" };
+
+  async function verificar() {
+    setCarregando(true);
+    setAviso("");
+    try {
+      const r = await fetch("/api/diagnostico", { cache: "no-store" });
+      if (!r.ok) throw new Error(`erro ${r.status}`);
+      setD((await r.json()) as Diagnostico);
+    } catch (e) {
+      setAviso(`Não consegui verificar: ${(e as Error).message}`);
+    } finally {
+      setCarregando(false);
+    }
+  }
+  async function testar() {
+    setAviso("Enviando…");
+    const r = (await (await fetch("/api/diagnostico", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "teste" }) })).json()) as { ok: boolean; erro?: string };
+    setAviso(r.ok ? "Mensagem de teste enviada no grupo vinculado. Confira no WhatsApp." : `Falhou: ${r.erro}`);
+  }
+  async function desvincular() {
+    if (!confirm("Desvincular o grupo atual? Depois mande “ativar grupo” no grupo certo.")) return;
+    await aplicar([{ tipo: "upsert", colecao: "config", id: "config", dados: { ...banco.config, grupoWhatsapp: "", whatsappSomenteGrupo: false } }], "Grupo desvinculado");
+    await verificar();
+  }
+
+  // verifica sozinho ao abrir Ajustes
+  useEffect(() => {
+    if (modo !== "nuvem") return;
+    let vivo = true;
+    fetch("/api/diagnostico", { cache: "no-store" })
+      .then((r) => (r.ok ? (r.json() as Promise<Diagnostico>) : null))
+      .then((j) => {
+        if (vivo && j) setD(j);
+      })
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [modo]);
+
+  if (modo !== "nuvem") return null;
+  const conectado = d?.evolution?.estado === "open";
+  // mensagens de vocês num grupo que NÃO é o vinculado e foram ignoradas: grupo errado vinculado
+  const ignoradasOutroGrupo = d?.eventos.filter((e) => e.onde === "outro grupo" && e.decisao.startsWith("ignorado") && e.quem !== "desconhecido") ?? [];
+  const grupoErrado = ignoradasOutroGrupo[0];
+  const linha = "flex items-start justify-between gap-3 py-2 text-sm";
+  return (
+    <div className="mb-4 rounded-2xl border border-line p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <Activity className="h-4 w-4 text-brand" /> Verificação do WhatsApp
+        </div>
+        <div className="flex gap-2">
+          <Botao pequeno variante="secundario" onClick={verificar} disabled={carregando}>
+            {carregando ? "Verificando…" : "Verificar agora"}
+          </Botao>
+          <Botao pequeno variante="secundario" onClick={testar} disabled={!d?.grupo}>
+            Enviar teste
+          </Botao>
+        </div>
+      </div>
+      {aviso && <p className="mt-2 text-sm text-muted">{aviso}</p>}
+      {d && (
+        <>
+          {grupoErrado && (
+            <div className="mt-3 rounded-xl border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+              <div className="flex items-center gap-2 font-semibold">
+                <CircleAlert className="h-4 w-4" /> Mensagens de vocês estão sendo ignoradas
+              </div>
+              <p className="mt-1">
+                O robô está vinculado ao grupo <b>{d.grupo?.nome ?? "…" + (d.grupo?.id ?? "").slice(-10, -5)}</b>, mas vocês estão escrevendo em{" "}
+                <b>{grupoErrado.grupoNome ?? "outro grupo"}</b>. Toque em <b>Desvincular</b> e mande <code>ativar grupo</code> no grupo certo.
+              </p>
+            </div>
+          )}
+          <div className="mt-3 divide-y divide-line">
+            <div className={linha}>
+              <span className="text-muted">Grupo vinculado</span>
+              <span className="text-right">
+                {d.grupo ? <b>{d.grupo.nome ?? "nome indisponível"}</b> : "nenhum"}
+                {d.grupo && (
+                  <button type="button" onClick={desvincular} className="ml-2 text-xs text-danger underline">
+                    Desvincular
+                  </button>
+                )}
+              </span>
+            </div>
+            <div className={linha}>
+              <span className="text-muted">Ler somente o grupo</span>
+              <span>{d.somenteGrupo ? "ligado" : "desligado"}</span>
+            </div>
+            <div className={linha}>
+              <span className="text-muted">WhatsApp na Evolution</span>
+              <span className={cx("font-medium", conectado ? "text-ok" : "text-danger")}>
+                {!d.evolution ? "ainda não conhecida (mande uma mensagem no grupo)" : d.evolution.estado === null ? "Evolution não respondeu" : conectado ? "conectado" : `desconectado (${d.evolution.estado}): leia o QR de novo no painel da Evolution`}
+              </span>
+            </div>
+            <div className={linha}>
+              <span className="text-muted">Telefones cadastrados</span>
+              <span>{[d.telefones.p1 && banco.config.nomeP1, d.telefones.p2 && banco.config.nomeP2].filter(Boolean).join(" e ") || "nenhum"}</span>
+            </div>
+            <div className={linha}>
+              <span className="text-muted">Últimos envios automáticos</span>
+              <span className="text-right text-xs text-muted">
+                bom dia {quandoBR(d.agendados.bomDia)} · evangelho {quandoBR(d.agendados.evangelho)} · estudo {quandoBR(d.agendados.estudo)}
+              </span>
+            </div>
+          </div>
+          <div className="mt-3 text-xs font-semibold text-muted">Últimas mensagens de vocês (sem o conteúdo)</div>
+          {d.eventos.length ? (
+            <ul className="mt-1 divide-y divide-line text-xs">
+              {d.eventos.slice(0, 12).map((e, i) => (
+                <li key={i} className={cx("py-1.5", e.decisao.startsWith("ignorado") && "text-danger")}>
+                  <span className="text-muted">{quandoBR(e.quando)}</span> · {nomes[e.quem] ?? e.quem} · {e.onde === "outro grupo" ? `grupo “${e.grupoNome ?? "?"}”` : e.onde} · <code>{e.comando}</code>
+                  <div className="text-muted">→ {e.decisao}</div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-xs text-muted">Nenhuma mensagem registrada ainda. Se vocês mandaram e nada aparece aqui, a mensagem não está chegando da Evolution (veja o webhook no painel dela).</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function GrupoFinancas() {
   const { banco, aplicar } = useDados();
   const temGrupo = !!banco.config.grupoWhatsapp;
@@ -505,6 +654,7 @@ function WhatsApp() {
         Mandem <code className="rounded bg-surface-2 px-1">iniciar finanças</code> para o número do robô para começar e{" "}
         <code className="rounded bg-surface-2 px-1">encerrar</code> para voltar à conversa normal.
       </p>
+      <VerificacaoWhatsApp />
       <GrupoFinancas />
       <Remetentes />
       <OpcaoBotoes />

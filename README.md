@@ -77,6 +77,9 @@ Estilo das respostas (Ajustes → WhatsApp → Estilo das respostas, cada um pod
 - **Texto limpo, sem emojis** para erros, avisos e respostas curtas.
 - Prévia dos cartões: `/api/cartao?tipo=resumo|contas|casamento|agenda|tarefas|busca|ajuda` (logado).
 
+### Verificação do WhatsApp
+Em **Ajustes → WhatsApp → Verificação do WhatsApp**: qual grupo está vinculado (com o nome), se o WhatsApp está conectado na Evolution, quando saíram os últimos envios automáticos e o que o robô fez com as últimas mensagens de vocês (sem o conteúdo). Tem o botão **Enviar teste** e avisa quando o grupo vinculado não é o mesmo em que vocês estão escrevendo.
+
 ### Mensagens automáticas no grupo
 Todas as mensagens do robô começam com **Ron Weasley(bot):** (o nome muda em Ajustes → WhatsApp; vazio tira a assinatura).
 

@@ -20,6 +20,7 @@ import {
 import { BT } from "@/lib/whatsapp-modelos";
 import { cartao, separarCartao, type BotaoWhats } from "@/lib/whatsapp-modelos";
 import { buscarEvangelho } from "@/lib/server/evangelho";
+import { registrarEvento } from "@/lib/server/diagnostico";
 import { textoEvangelho } from "@/lib/evangelho";
 import { lerComandoConvidados } from "@/lib/convidados";
 import { executarComandoConvidados } from "@/lib/server/painel";
@@ -169,9 +170,20 @@ export async function POST(req: Request) {
       : rec.propria
         ? "comigo mesmo"
         : "privado";
-    const decidir = (corpo: Record<string, unknown>, decisao: string) => {
+    const decidir = async (corpo: Record<string, unknown>, decisao: string) => {
       if (rec.provedor === "evolution") {
         console.info(`whatsapp: ${local} · de …${rec.de.slice(-4) || "?"}${rec.lid ? " (código interno)" : ""}${rec.propria ? " (próprio número)" : ""} → ${decisao}`);
+        // verificação em Ajustes: só mensagens de vocês (nunca de terceiros) e sem o conteúdo
+        if (conhecida || rec.propria) {
+          await registrarEvento({
+            quando: new Date().toISOString(),
+            onde: rec.grupo ? (rec.responderPara === grupoVinc && grupoVinc ? "grupo de finanças" : "outro grupo") : rec.propria ? "comigo mesmo" : "privado",
+            grupo: rec.grupo ? rec.responderPara : undefined,
+            quem: conhecida ?? (rec.propria ? "robô" : "desconhecido"),
+            comando: rec.texto.trim().split(/\s+/).slice(0, 2).join(" ").slice(0, 24),
+            decisao,
+          });
+        }
       }
       return NextResponse.json(corpo);
     };
