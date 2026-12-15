@@ -1,0 +1,5 @@
+# HTTPS automático para o domínio do site (certificado gratuito do Let's Encrypt).
+{$DOMINIO} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}

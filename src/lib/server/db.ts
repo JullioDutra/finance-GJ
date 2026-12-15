@@ -1,14 +1,16 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
+import { neon } from "@neondatabase/serverless";
+import { Pool } from "pg";
 import type { Banco, Colecao } from "../types";
 import { COLECOES } from "../types";
 import { bancoVazio, CONFIG_PADRAO } from "../defaults";
 import type { Op } from "../ops";
 
-// Dois bancos suportados (o primeiro configurado vence):
-//  1. Neon / Postgres  -> DATABASE_URL (criado automaticamente pela integração Neon da Vercel)
-//  2. Supabase         -> SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY
+// Bancos suportados (o primeiro configurado vence):
+//  1. Postgres -> DATABASE_URL. Endereço do Neon usa o driver HTTP do Neon (Vercel);
+//                 qualquer outro (ex.: o Postgres da VPS) usa uma conexão normal (pg).
+//  2. Supabase -> SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY
 
 const urlPostgres = () => process.env.DATABASE_URL || process.env.POSTGRES_URL || "";
 const usaNeon = () => !!urlPostgres();
@@ -33,11 +35,25 @@ function sb(): SupabaseClient {
   return cliente;
 }
 
-let sqlCache: NeonQueryFunction<false, false> | null = null;
+type Consulta = (texto: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
+const gp = globalThis as unknown as { __gjPool?: Pool };
+let sqlCache: { query: Consulta } | null = null;
 let tabelaPronta: Promise<unknown> | null = null;
-/** Conexão com o Neon. Na primeira vez cria a tabela sozinho (não precisa rodar SQL manualmente). */
-async function pg(): Promise<NeonQueryFunction<false, false>> {
-  if (!sqlCache) sqlCache = neon(urlPostgres());
+
+function conectar(): { query: Consulta } {
+  const url = urlPostgres();
+  if (/\.neon\.tech|neon\.build/i.test(url)) {
+    const sql = neon(url);
+    return { query: (t, p) => sql.query(t, p) as Promise<Record<string, unknown>[]> };
+  }
+  // Postgres comum (VPS): um pool reaproveitado entre requisições
+  const pool = (gp.__gjPool ??= new Pool({ connectionString: url, max: 5, ssl: /sslmode=require/.test(url) ? { rejectUnauthorized: false } : undefined }));
+  return { query: async (t, p) => (await pool.query(t, p)).rows };
+}
+
+/** Conexão com o Postgres. Na primeira vez cria a tabela sozinho (não precisa rodar SQL manualmente). */
+async function pg(): Promise<{ query: Consulta }> {
+  if (!sqlCache) sqlCache = conectar();
   const sql = sqlCache;
   if (!tabelaPronta) {
     tabelaPronta = (async () => {
@@ -66,7 +82,7 @@ async function lerTudo(): Promise<Linha[]> {
   if (usaMemoria()) return [...memoria.values()].map((l) => ({ ...l, dados: structuredClone(l.dados) }));
   if (usaNeon()) {
     const sql = await pg();
-    return (await sql.query("select colecao, id, dados from registros order by colecao, id")) as Linha[];
+    return (await sql.query("select colecao, id, dados from registros order by colecao, id")) as unknown as Linha[];
   }
   const todas: Linha[] = [];
   const passo = 1000;

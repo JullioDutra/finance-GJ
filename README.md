@@ -26,6 +26,10 @@ Testes da lógica (parser do WhatsApp e cálculos):
 npm run testar
 ```
 
+## Colocar no ar no servidor próprio (VPS)
+Docker com o site, Postgres, HTTPS automático e o agendador das mensagens: veja
+[`deploy/servidor/LEIA-ME.md`](deploy/servidor/LEIA-ME.md) (instalar, migrar os dados do Neon e trocar os endereços).
+
 ## Colocar no ar (Vercel + Neon)
 
 1. **Vercel** — projeto ligado a este repositório (cada push faz deploy).

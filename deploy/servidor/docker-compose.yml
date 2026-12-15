@@ -1,0 +1,69 @@
+# Finanças G&J no servidor próprio (VPS).
+# Sobe com:  docker compose up -d --build   (a partir desta pasta; as senhas ficam em .env)
+#
+#  app        -> o site (Next.js), porta interna 3000
+#  db         -> Postgres com os dados (volume "dados")
+#  caddy      -> HTTPS automático (Let's Encrypt) no DOMINIO, portas 80 e 443
+#  agendador  -> bom dia 7h e lembrete de estudo 20h (horário de Brasília)
+
+name: financas-gj
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: financas
+      POSTGRES_USER: financas
+      POSTGRES_PASSWORD: ${DB_SENHA:?defina DB_SENHA no .env}
+      TZ: America/Sao_Paulo
+    volumes:
+      - dados:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U financas -d financas"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: ../..
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://financas:${DB_SENHA}@db:5432/financas
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMINIO: ${DOMINIO:?defina DOMINIO no .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_dados:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+  agendador:
+    image: alpine:3.20
+    restart: unless-stopped
+    environment:
+      TOKEN: ${WHATSAPP_WEBHOOK_TOKEN:?defina WHATSAPP_WEBHOOK_TOKEN no .env}
+      AGENDAR_PAINEL: ${AGENDAR_PAINEL:-0}
+    volumes:
+      - ./agendador.sh:/agendador.sh:ro
+    command: ["sh", "/agendador.sh"]
+    depends_on:
+      - app
+
+volumes:
+  dados:
+  caddy_dados:
+  caddy_config:
